@@ -1,0 +1,11 @@
+MARKET & MISSION REQUIREMENTS DOCUMENT (MRD.txt)
+================================================
+Product: Dyna + Pet Rock 2027 (ModMind / ShipWrekD OS Android Module)
+Target Devices: Constrained Android phones, Termux nodes, foldables, and tablets
+Core Constraints:
+- Minimal APK size & RAM footprint (no bundled 60MB ML models, no heavy DI frameworks)
+- Touch-first M3 UI (48dp+ targets) with adaptive NavigationBar / NavigationRail
+- 100% Google Play & Creator Program compliant permissions
+Mikey Dependencies:
+- Compatible with `ROADMAP.md`, `README.md`, `runbook.txt`, `MRD.txt`, `QRD.md`, `rumors.md`, and `.whr` runtime manifests
+- Termux `rclone` handoff via system clipboard & Share Sheet

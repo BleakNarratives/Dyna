@@ -1,3 +1,15 @@
 <resources>
     <string name="app_name">Dyna Pet Rock</string>
+    <string name="qs_tile_label">Dyna Rock</string>
+    <string name="widget_description">Live Pet Rock 2027 swarm status and quick Dyna doc sync</string>
+    <string name="widget_title">PET ROCK 2027</string>
+    <string name="widget_tap_hint">Tap to open switchboard</string>
+    <string name="notification_channel_name">Dyna Swarm &amp; Squawk</string>
+    <string name="notification_channel_desc">Real-time documentation syncs, Helper audits, and Cartographer walkie-talkie alerts</string>
+    <string name="offline_ai_notice">Offline Sample Mode — Live Gemini inference requires Firebase AI Logic. Local vector search, Helper checks, NAT snapshots, and Room sync run natively.</string>
+    <string name="cd_pet_rock_avatar">Interactive Pet Rock 2027 mascot</string>
+    <string name="cd_swarm_banner">Cartographer swarm telemetry banner</string>
+    <string name="cd_voice_ptt">Hold or tap for walkie-talkie voice command</string>
+    <string name="cd_clipboard_ingest">Ingest system clipboard into Dyna</string>
+    <string name="cd_clipboard_copy">Copy output to system clipboard</string>
 </resources>

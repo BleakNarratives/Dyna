@@ -1,0 +1,18 @@
+DYNA OPERATIONS RUNBOOK (LOW-RESOURCE EDITION)
+==============================================
+1. BUILD & AUTOMATED TESTS:
+   - Run unit + Robolectric UI tests: `gradle :app:testDebugUnitTest`
+   - Compile debug APK: `gradle :app:compileDebugKotlin`
+2. OFFLINE CACHE, RCLONE QUEUE & DOUBLE-CHECK SYNC:
+   - Edits write to Room + `filesDir/dyna_sync` (and any paired SAF directory) and verify SHA-256 parity post-sync via `SyncAuditEntity`.
+   - Use Squawk & Swarm -> `CMD` to copy Helper-verified `rclone bisync` commands to clipboard for Termux execution.
+3. PET ROCK 2027 SWITCHBOARD & SHERPA SCOUT:
+   - Tap Pet Rock to cycle `Sherpa`, `Angry Reviewer`, `Doctor`, and `Onboard` modes.
+   - Long-press Pet Rock (or tap 5x rapidly) for the Digital Whoopie Cushion audio/haptic stress release.
+   - Tap `Sherpa Scout` to open an Android folder via zero-permission SAF and persist its file index into the SQLite Vector DB.
+4. NAT ROLLBACK:
+   - Speak or type `rollback to <intent>` in Pet Rock switchboard, or tap Diff/Rollback in Docs & NAT.
+   - Helper always writes a `Pre-Rollback Auto-Guard` checkpoint before restoring.
+5. AI MODE:
+   - Currently uses `LocalPlaceholderAiOrchestrator` (Offline Sample Mode) because Firebase setup was declined.
+   - Enable Firebase AI Logic to activate live Gemini inference through `AiOrchestrator`.
