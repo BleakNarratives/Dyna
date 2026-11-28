@@ -3,7 +3,7 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#141920"
+    android:background="#12100E"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:padding="12dp">
@@ -28,7 +28,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
             android:text="@string/widget_title"
-            android:textColor="#34D399"
+            android:textColor="#E5483B"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -39,7 +39,7 @@
             android:ellipsize="end"
             android:maxLines="2"
             android:text="@string/widget_tap_hint"
-            android:textColor="#ECEFF4"
+            android:textColor="#EBDCCB"
             android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

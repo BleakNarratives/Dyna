@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import com.example.system.configureAppCheck
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -55,8 +57,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.settings.VoicePersona
 import com.example.ui.PetRockViewModel
 import com.example.ui.components.ForgedGlassRingOverlay
+import com.example.ui.components.OptionsSubmenuDialog
+import com.example.ui.components.PendingOverwriteDialog
 import com.example.ui.screens.DocsNatScreen
 import com.example.ui.screens.ForgeScreen
 import com.example.ui.screens.SquawkSwarmScreen
@@ -93,6 +98,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        configureAppCheck(this, intent)
 
         val initialSharedText = extractSharedText(intent)
 
@@ -171,6 +177,37 @@ fun DynaAppShell(vm: PetRockViewModel) {
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
         vm.scanSherpaExternalSaf(treeUri)
+    }
+
+    // Google Drive Play Services OAuth authorization launcher
+    val driveAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        vm.handleGoogleDriveResolutionResult(result.data)
+    }
+
+    // Foreground-only Location permission launcher for Geo-Tag & AR Anchors
+    val locationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        vm.refreshLocationPermissionState()
+    }
+
+    // Zero-permission Android Photo Picker for dynamic mobile desktop backsplash
+    val customBacksplashLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        vm.importCustomBacksplash(uri)
+    }
+
+    // Audio file picker for custom voice-clone reference audio sample
+    val voiceCloneFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val label = uri.lastPathSegment ?: "clone_ref.wav"
+            vm.saveSpeechConfig(state.visualSettings.speechConfig.copy(voiceCloneRefLabel = label))
+        }
     }
 
     val handsFreeMicLauncher = rememberLauncherForActivityResult(
@@ -330,7 +367,17 @@ fun DynaAppShell(vm: PetRockViewModel) {
                             onCopyBlock = vm::copyBlock,
                             onShareBlock = vm::shareBlock,
                             onDeleteEvent = vm::deleteEvent,
-                            onDismissAiResponse = vm::dismissAiResponse
+                            onDismissAiResponse = vm::dismissAiResponse,
+                            onTogglePersona = {
+                                val next = if (state.visualSettings.voicePersona == VoicePersona.AETHER) {
+                                    VoicePersona.AETHRA
+                                } else {
+                                    VoicePersona.AETHER
+                                }
+                                vm.setVoicePersona(next)
+                            },
+                            onOpenOptions = { vm.setOptionsDialogVisible(true) },
+                            onCaptureGeoAnchor = { vm.captureGeoTagAnchor("Quick Field Anchor") }
                         )
                     }
                     composable(DynaRoutes.DOCS_NAT) {
@@ -338,9 +385,15 @@ fun DynaAppShell(vm: PetRockViewModel) {
                             state = state,
                             onVectorQueryChange = vm::updateVectorSearch,
                             onSelectDoc = vm::selectDoc,
-                            onSaveDoc = vm::saveDocEdits,
+                            onSaveDoc = { docName, text, snap, allowOverwrite ->
+                                vm.saveDocEdits(docName, text, snap, allowOverwrite)
+                            },
                             onCopyDoc = vm::copyDocToClipboard,
                             onSyncAllDocs = vm::triggerDynamicSyncAll,
+                            onToggleRevealHiddenFiles = vm::toggleRevealHiddenFiles,
+                            onApplyStego = vm::applyStegoWatermarkToSelectedDoc,
+                            onInspectStego = vm::inspectSelectedDocStego,
+                            onStripStego = vm::stripSelectedDocStego,
                             onCreateSnapshot = vm::createManualSnapshot,
                             onInspectDiff = vm::inspectSnapshotDiff,
                             onRollbackSnapshot = vm::confirmRollback,
@@ -359,7 +412,33 @@ fun DynaAppShell(vm: PetRockViewModel) {
                             onToggleRogerBeep = vm::toggleRogerBeep,
                             onToggleTts = vm::toggleTts,
                             onStopAllAudio = vm::stopAllAudio,
+                            onVerifyRclonePlan = vm::verifyAndStageRclonePlan,
                             onCopyRcloneCommand = vm::copyRclonePlan,
+                            onUpdateRcloneOptions = vm::saveRcloneOptions,
+                            onAddCustomRemote = vm::addCustomRcloneRemote,
+                            onDeleteRcloneRemote = vm::deleteRcloneRemote,
+                            onAuthorizeDrive = {
+                                vm.authorizeGoogleDrive { req -> driveAuthLauncher.launch(req) }
+                            },
+                            onSignInCredentialManager = vm::signInWithCredentialManager,
+                            onSetManualDriveToken = vm::setManualDriveToken,
+                            onSearchDrive = vm::listDriveFiles,
+                            onPullDriveFile = vm::pullDriveFileToVault,
+                            onPushSelectedDocToDrive = vm::pushSelectedDocToDrive,
+                            onCheckWayback = vm::checkWayback,
+                            onArchiveToWayback = vm::archiveToWayback,
+                            onRequestLocationPermission = {
+                                locationPermLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            },
+                            onCaptureGeoAnchor = { label -> vm.captureGeoTagAnchor(label) },
+                            onOpenMapsPin = vm::openLastAnchorInGoogleMaps,
+                            onRegisterSwarmNode = vm::registerSwarmNode,
+                            onRemoveSwarmNode = vm::removeSwarmNode,
                             onFlushSync = vm::triggerDynamicSyncAll,
                             onCopyBlock = vm::copyBlock,
                             onShareBlock = vm::shareBlock,
@@ -378,6 +457,13 @@ fun DynaAppShell(vm: PetRockViewModel) {
                             onRefreshOsTelemetry = vm::refreshOsTelemetry,
                             onIngestClipboard = vm::ingestFromClipboard,
                             onSelectPalette = vm::setPalette,
+                            onSelectBacksplashMode = vm::setBacksplashMode,
+                            onPickCustomBacksplash = {
+                                customBacksplashLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onOpenOptions = { vm.setOptionsDialogVisible(true) },
                             onSelectAnimationTier = vm::setAnimationTier,
                             onChangePoofSpeed = vm::setPoofSpeed,
                             onToggleAutoCalmOnFrustration = vm::setAutoCalmOnFrustration,
@@ -419,6 +505,33 @@ fun DynaAppShell(vm: PetRockViewModel) {
             onToggleAutoCalmOnFrustration = vm::setAutoCalmOnFrustration,
             onStopAllAudio = vm::stopAllAudio,
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+        )
+
+        // Options & Speech Endpoints Submenu Dialog
+        OptionsSubmenuDialog(
+            state = state,
+            onDismiss = { vm.setOptionsDialogVisible(false) },
+            onSelectPersona = vm::setVoicePersona,
+            onTestPersonaVoice = vm::testPersonaVoice,
+            onSaveSpeechConfig = vm::saveSpeechConfig,
+            onProbeSpeechEndpoints = vm::probeSpeechEndpoints,
+            onPickVoiceCloneAudio = { voiceCloneFileLauncher.launch("audio/*") },
+            onSelectBacksplashMode = vm::setBacksplashMode,
+            onPickCustomBacksplash = {
+                customBacksplashLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onSaveDuressPinConfig = vm::saveDuressPinConfig,
+            onVerifyPinEntry = vm::verifyPinEntry
+        )
+
+        // Non-Destructive Overwrite Gate Dialog
+        PendingOverwriteDialog(
+            request = state.pendingOverwrite,
+            onSaveSafeCopy = { vm.approvePendingOverwrite(saveAsNonDestructiveCopy = true) },
+            onAuthorizeOverwrite = { vm.approvePendingOverwrite(saveAsNonDestructiveCopy = false) },
+            onCancel = vm::dismissPendingOverwrite
         )
     }
 }

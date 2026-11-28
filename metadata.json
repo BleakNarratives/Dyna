@@ -1,6 +1,6 @@
 {
-  "name": "Dyna Pet Rock",
-  "description": "Lightweight agentic documentation orchestrator, Pet Rock 2027 switchboard, Cartographer squawk box, and multi-device swarm sync.",
+  "name": "MEBOARD Aether",
+  "description": "MEBOARD Aether / Aethra: low-resource documentation orchestrator, Pet Rock 2027 switchboard, open-source voice endpoints, Google Drive & rclone sync.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

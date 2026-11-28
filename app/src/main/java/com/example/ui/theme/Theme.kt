@@ -16,6 +16,38 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.core.settings.DynaPalettePreset
 
+/**
+ * MEBOARD Aether / Aethra Flagship Scheme:
+ * Warm Brown & Desert Tan paired with Deep Black/Gray surfaces,
+ * Signal Red (#E5483B) for loaded clickable actions/links, and
+ * Tactical Lime (#A4E635) for "look out" cautions and status beacons.
+ */
+private val MeboardTanScheme = darkColorScheme(
+    primary = MeboardSignalRed,
+    onPrimary = Color(0xFFFFF8F6),
+    primaryContainer = MeboardSignalRedDeep,
+    onPrimaryContainer = MeboardSignalRedSoft,
+    secondary = MeboardTacticalLime,
+    onSecondary = MeboardObsidianBlack,
+    secondaryContainer = MeboardTacticalLimeDeep,
+    onSecondaryContainer = MeboardTacticalLimeSoft,
+    tertiary = MeboardKhakiTan,
+    onTertiary = MeboardObsidianBlack,
+    tertiaryContainer = MeboardSteelGrayDeep,
+    onTertiaryContainer = MeboardDesertTan,
+    background = MeboardObsidianBlack,
+    onBackground = MeboardDesertTan,
+    surface = MeboardEspressoBrown,
+    onSurface = MeboardDesertTan,
+    surfaceVariant = MeboardWalnutSurface,
+    onSurfaceVariant = MeboardMutedTan,
+    outline = MeboardGrayBrownBorder,
+    error = MeboardSignalRed,
+    onError = Color(0xFFFFF8F6),
+    errorContainer = MeboardSignalRedDeep,
+    onErrorContainer = MeboardSignalRedSoft
+)
+
 private val ObsidianDarkScheme = darkColorScheme(
     primary = PhosphorMint,
     onPrimary = ObsidianVoid,
@@ -42,10 +74,6 @@ private val ObsidianDarkScheme = darkColorScheme(
     onErrorContainer = AlertCoral
 )
 
-/**
- * Jobsite Flatbed & Timber palette blending rich Brown surfaces with Acid Lime,
- * High-Vis Yellow, and Signal Red accents.
- */
 private val WorksiteTimberScheme = darkColorScheme(
     primary = AcidLime,
     onPrimary = TimberVoid,
@@ -177,6 +205,7 @@ val DynaShapes = Shapes(
 )
 
 fun resolveColorScheme(preset: DynaPalettePreset): ColorScheme = when (preset) {
+    DynaPalettePreset.MEBOARD_TAN -> MeboardTanScheme
     DynaPalettePreset.OBSIDIAN_SLATE -> ObsidianDarkScheme
     DynaPalettePreset.WORKSITE_TIMBER -> WorksiteTimberScheme
     DynaPalettePreset.CRIMSON_FORGE -> CrimsonForgeScheme
@@ -185,13 +214,11 @@ fun resolveColorScheme(preset: DynaPalettePreset): ColorScheme = when (preset) {
 }
 
 /**
- * Centralized Material 3 Theme for Dyna & Pet Rock 2027.
- * Supports operator-tunable field palettes (Obsidian Slate, Jobsite Red/Yellow/Lime/Brown,
- * Crimson Forge, Acid Lime, High-Vis Hazard) with persistent storage.
+ * Centralized Material 3 Theme for MEBOARD Aether / Aethra.
  */
 @Composable
 fun DynaPetRockTheme(
-    palettePreset: DynaPalettePreset = DynaPalettePreset.OBSIDIAN_SLATE,
+    palettePreset: DynaPalettePreset = DynaPalettePreset.MEBOARD_TAN,
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit

@@ -115,6 +115,7 @@ fun ForgedGlassRingOverlay(
     onToggleHandsFreeArmed: (Boolean) -> Unit,
     onToggleAutoCalmOnFrustration: (Boolean) -> Unit = {},
     onStopAllAudio: () -> Unit = {},
+    onOpenOptions: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showTunerSheet by remember { mutableStateOf(false) }
@@ -519,9 +520,25 @@ fun ForgedGlassRingOverlay(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = "Test Ring + Tactile Pulse",
+                                text = "Test Ring",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                showTunerSheet = false
+                                onOpenOptions()
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.testTag("ring_open_options_button")
+                        ) {
+                            Text(
+                                text = "Options",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
@@ -532,7 +549,7 @@ fun ForgedGlassRingOverlay(
                             modifier = Modifier.testTag("ring_stop_audio_button")
                         ) {
                             Text(
-                                text = "Mute Audio",
+                                text = "Mute",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.padding(10.dp)

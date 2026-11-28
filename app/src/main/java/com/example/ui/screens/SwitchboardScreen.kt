@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -33,9 +31,13 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Mood
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -57,22 +59,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ai.AiActionIntent
 import com.example.core.bus.EventSeverity
+import com.example.core.settings.VoicePersona
 import com.example.ui.PetRockUiState
 import com.example.ui.components.BlockActionDialog
 import com.example.ui.components.BlockActionTarget
 import com.example.ui.components.ConnectivityBadge
+import com.example.ui.components.DynamicBacksplash
 import com.example.ui.components.HelperAuditCard
+import com.example.ui.components.MeboardMonogram
 import com.example.ui.components.OfflineSampleAiBanner
 import com.example.ui.components.PetRockCanvas
 import com.example.ui.components.PoofMachineText
@@ -106,8 +108,12 @@ fun SwitchboardScreen(
     onShareBlock: (String, String) -> Unit,
     onDeleteEvent: (String) -> Unit,
     onDismissAiResponse: () -> Unit,
+    onTogglePersona: () -> Unit,
+    onOpenOptions: () -> Unit,
+    onCaptureGeoAnchor: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val persona = state.visualSettings.voicePersona
     val pendingDeltas = state.rcloneRemotes.sumOf { it.pendingQueueCount }
     val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
     val listState = rememberLazyListState()
@@ -154,13 +160,14 @@ fun SwitchboardScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_dyna_swarm_banner),
-                            contentDescription = stringResource(R.string.cd_swarm_banner),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .matchParentSize()
-                                .alpha(0.24f)
+                        DynamicBacksplash(
+                            mode = state.visualSettings.backsplashMode,
+                            customImagePath = state.visualSettings.customBacksplashPath,
+                            azimuthDeg = state.liveAzimuthDeg,
+                            pitchDeg = state.livePitchDeg,
+                            mood = state.petMood,
+                            isOnline = state.isOnline,
+                            modifier = Modifier.matchParentSize()
                         )
                         Column(
                             modifier = Modifier
@@ -173,12 +180,43 @@ fun SwitchboardScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "PET ROCK 2027 // ${state.petMode.label.uppercase()}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                ConnectivityBadge(isOnline = state.isOnline, pendingDeltas = pendingDeltas)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    MeboardMonogram(sizeDp = 34.dp)
+                                    Column {
+                                        Text(
+                                            text = "MEBOARD ${persona.displayName.uppercase()} // ${state.petMode.label.uppercase()}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = if (persona == VoicePersona.AETHER) "Male Voice Core" else "Female Voice Core",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    ConnectivityBadge(isOnline = state.isOnline, pendingDeltas = pendingDeltas)
+                                    IconButton(
+                                        onClick = onOpenOptions,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("open_options_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = "Open Options & Voice Endpoints",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
                             }
 
                             Row(
@@ -239,11 +277,30 @@ fun SwitchboardScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "DYNA NATURAL LANGUAGE SWITCHBOARD",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "MEBOARD ${persona.displayName.uppercase()} SWITCHBOARD",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AssistChip(
+                                onClick = onTogglePersona,
+                                label = { Text("${persona.displayName} (${persona.roleTag.substringBefore(" ")})") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.RecordVoiceOver,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("switchboard_persona_toggle")
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -280,14 +337,14 @@ fun SwitchboardScreen(
                             }
 
                             FilledIconButton(
-                                onClick = { onSubmitCommand(null) },
+                                onClick = { onSubmitCommand(state.commandInput) },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("send_nl_command_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Execute Dyna command"
+                                    imageVector = Icons.Rounded.Terminal,
+                                    contentDescription = "Execute MEBOARD command"
                                 )
                             }
                         }
@@ -354,6 +411,12 @@ fun SwitchboardScreen(
                                 label = { Text("Face") },
                                 leadingIcon = { Icon(Icons.Rounded.Mood, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 modifier = Modifier.testTag("chip_cycle_face")
+                            )
+                            AssistChip(
+                                onClick = onCaptureGeoAnchor,
+                                label = { Text("Geo Anchor") },
+                                leadingIcon = { Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("chip_geo_anchor")
                             )
                             IconButton(
                                 onClick = onClipboardIngest,

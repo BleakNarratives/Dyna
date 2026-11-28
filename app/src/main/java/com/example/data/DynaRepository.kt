@@ -11,6 +11,9 @@ import com.example.core.bus.PetRockMood
 import com.example.core.bus.SystemEventBus
 import com.example.core.helper.DynaHelperAgent
 import com.example.core.helper.HelperVerificationReport
+import com.example.core.helper.HidefilesPolicy
+import com.example.core.helper.HidefilesPolicyEngine
+import com.example.core.settings.VoicePersona
 import com.example.core.snapshot.NatRollbackCandidate
 import com.example.core.snapshot.NatSnapshotEngine
 import com.example.core.snapshot.SnapshotDiffReport
@@ -34,6 +37,13 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+
+data class ImportDocOutcome(
+    val saved: Boolean,
+    val requiresOverwriteConfirmation: Boolean,
+    val targetName: String,
+    val detail: String
+)
 
 /**
  * Single Source of Truth repository bridging Room offline persistence, persistent SQLite
@@ -97,15 +107,25 @@ class DynaRepository(
             }
         }
 
-        if (db.rcloneDao().getRemotesOnce().isEmpty()) {
-            db.rcloneDao().upsertAll(
-                listOf(
-                    RcloneRemoteEntity("gdrive-hive", "drive", "gdrive:ModMind/DynaDocs", "bisync", 0, "MANIFEST_READY_ON_DISK"),
-                    RcloneRemoteEntity("termux-moto", "sftp", "moto-termux:~/convergence_staging", "bisync", 0, "MANIFEST_READY_ON_DISK"),
-                    RcloneRemoteEntity("s3-nat-vault", "s3", "s3:dyna-nat-snapshots/archive", "copy", 0, "MANIFEST_READY_ON_DISK"),
-                    RcloneRemoteEntity("local-whr", "local", diskMirrorDir.absolutePath, "sync", 0, "DISK_MIRROR_VERIFIED")
-                )
+        // Ensure canonical /.hidefiles policy descriptor exists if missing (non-destructive)
+        if (db.docDao().getDoc(HidefilesPolicyEngine.CANONICAL_FILENAME) == null) {
+            val hideContent = buildHidefilesSeedDoc()
+            val hideDoc = DocEntity(
+                docName = HidefilesPolicyEngine.CANONICAL_FILENAME,
+                category = "POLICY",
+                content = hideContent,
+                contentHash = helper.shortHash(hideContent),
+                version = 1,
+                isDirty = false,
+                lastSyncedProvider = "disk-mirror"
             )
+            db.docDao().upsertDoc(hideDoc)
+        }
+
+        val existingRemotes = db.rcloneDao().getRemotesOnce().map { it.remoteName }.toSet()
+        val canonicalRemotes = buildCanonicalRcloneRemotes().filter { it.remoteName !in existingRemotes }
+        if (canonicalRemotes.isNotEmpty()) {
+            db.rcloneDao().upsertAll(canonicalRemotes)
         }
 
         if (db.skillDao().getSkillsOnce().isEmpty()) {
@@ -162,14 +182,43 @@ class DynaRepository(
     }
 
     private suspend fun refreshLocalNodeTelemetry() {
-        db.swarmNodeDao().upsertAll(
-            listOf(
-                SwarmNodeEntity("android-pet-rock", "Android-Touch", "Pet Rock 2027 Switchboard (This Device)", "ONLINE", currentLocalRamMb()),
-                SwarmNodeEntity("moto-termux-hub", "Termux-ARM64", "rclone Daemon & Convergence Staging (Roadmap)", "EXTERNAL_HOST", 0),
-                SwarmNodeEntity("crostini-workbench", "Linux-Crostini", "Cartographer & Syntax Scout (Roadmap)", "EXTERNAL_HOST", 0),
-                SwarmNodeEntity("ci-cloud-runner", "GitHub-Actions", "CI Workflow Export Manifest", "EXTERNAL_HOST", 0)
+        // Purge any legacy static placeholder node rows so only real / operator-registered nodes appear
+        listOf("android-pet-rock", "moto-termux-hub", "crostini-workbench", "ci-cloud-runner").forEach { legacy ->
+            db.swarmNodeDao().deleteNode(legacy)
+        }
+        val deviceModel = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { "Android Device" }
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "arm64" }
+        db.swarmNodeDao().upsertNode(
+            SwarmNodeEntity(
+                nodeId = "local-${android.os.Build.MODEL.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "-").trim('-')}",
+                platform = "Android ${android.os.Build.VERSION.RELEASE} ($abi)",
+                role = "$deviceModel • MEBOARD Active Console",
+                status = "ONLINE",
+                memoryFootprintMb = currentLocalRamMb()
             )
         )
+    }
+
+    suspend fun registerSwarmNode(nodeId: String, platform: String, role: String) {
+        val cleanId = nodeId.trim().ifBlank { return }
+        db.swarmNodeDao().upsertNode(
+            SwarmNodeEntity(
+                nodeId = cleanId,
+                platform = platform.trim().ifBlank { "External-Node" },
+                role = role.trim().ifBlank { "Operator-registered endpoint" },
+                status = "REGISTERED",
+                memoryFootprintMb = 0
+            )
+        )
+        eventBus.emit("swarm.node_added", cleanId, "Registered dynamic node $cleanId ($platform)")
+    }
+
+    suspend fun removeSwarmNode(nodeId: String) {
+        db.swarmNodeDao().deleteNode(nodeId)
+        eventBus.emit("swarm.node_removed", nodeId, "Removed swarm node $nodeId", severity = EventSeverity.TRACE)
     }
 
     /**
@@ -220,6 +269,72 @@ class DynaRepository(
     }
 
     fun searchVectors(query: String): List<VectorSearchHit> = vectorIndex.search(query, limit = 12)
+
+    fun activeHidefilesPolicy(docs: List<DocEntity>): HidefilesPolicy {
+        val raw = docs.firstOrNull { it.docName == HidefilesPolicyEngine.CANONICAL_FILENAME }?.content
+        return HidefilesPolicyEngine.parse(raw)
+    }
+
+    /**
+     * Imports an external document (e.g. pulled from Google Drive or Wayback) ONLY if it won't
+     * silently clobber an existing document, OR when [allowOverwrite] is explicitly granted.
+     */
+    suspend fun importExternalDocNonDestructive(
+        docName: String,
+        content: String,
+        sourceProvider: String,
+        allowOverwrite: Boolean
+    ): ImportDocOutcome {
+        val existing = db.docDao().getDoc(docName)
+        if (HidefilesPolicyEngine.requiresOverwriteConfirmation(existing?.content, content, allowOverwrite)) {
+            return ImportDocOutcome(
+                saved = false,
+                requiresOverwriteConfirmation = true,
+                targetName = docName,
+                detail = "Blocked overwrite of '$docName' (hash mismatch). Operator confirmation required."
+            )
+        }
+        val report = saveDocWithHelperGate(
+            docName = docName,
+            newContent = content,
+            category = "CLOUD_PULL",
+            createSnapshotIntent = if (existing != null) "Pre-overwrite auto-guard ($docName)" else null
+        )
+        if (!report.approved) {
+            return ImportDocOutcome(false, false, docName, report.summary)
+        }
+        db.docDao().getDoc(docName)?.let { saved ->
+            db.docDao().upsertDoc(saved.copy(lastSyncedProvider = sourceProvider, isDirty = false))
+        }
+        return ImportDocOutcome(true, false, docName, "Imported '$docName' cleanly from $sourceProvider")
+    }
+
+    suspend fun upsertCustomRcloneRemote(
+        remoteName: String,
+        providerType: String,
+        remotePath: String,
+        syncMode: String
+    ) {
+        val cleanName = remoteName.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "-")
+        if (cleanName.isBlank() || remotePath.isBlank()) return
+        db.rcloneDao().upsertRemote(
+            RcloneRemoteEntity(
+                remoteName = cleanName,
+                providerType = providerType.trim(),
+                remotePath = remotePath.trim(),
+                syncMode = syncMode.trim(),
+                pendingQueueCount = 0,
+                lastStatus = "MANIFEST_READY_ON_DISK"
+            )
+        )
+        eventBus.emit("rclone.remote_added", "rclone-deck", "Registered remote $cleanName ($providerType -> $remotePath)")
+    }
+
+    suspend fun deleteRcloneRemote(remoteName: String) {
+        if (remoteName == "local-whr") return
+        db.rcloneDao().deleteRemote(remoteName)
+        eventBus.emit("rclone.remote_removed", "rclone-deck", "Removed remote $remoteName", severity = EventSeverity.TRACE)
+    }
 
     /**
      * Updates a document ONLY after [DynaHelperAgent.verifyDocMutation] approves it,
@@ -276,7 +391,7 @@ class DynaRepository(
 
         eventBus.emit(
             topic = "doc.updated",
-            sourceNode = "dyna-core",
+            sourceNode = "meboard-core",
             summary = "Saved $docName v${updated.version} [${updated.contentHash}]",
             severity = EventSeverity.INFO,
             moodHint = PetRockMood.THINKING,
@@ -657,7 +772,7 @@ class DynaRepository(
             CiPipelineEntity(
                 stageId = "04-rclone-dryrun",
                 stageName = "Rclone Multi-Remote Dry-Run",
-                commandPreview = "rclone bisync ./docs gdrive:ModMind/DynaDocs --dry-run",
+                commandPreview = "rclone bisync ${diskMirrorDir.name} gdrive:/ --dry-run",
                 status = if (rcloneDryCheck) "PASS" else "FAIL",
                 summary = "${remotes.size} remotes validated with non-destructive transfer guardrails.",
                 lastRunMs = now
@@ -684,16 +799,16 @@ class DynaRepository(
         return updatedStages
     }
 
-    suspend fun runAiCommand(input: String): AiOrchestrationResponse {
+    suspend fun runAiCommand(input: String, persona: VoicePersona = VoicePersona.AETHER): AiOrchestrationResponse {
         val docs = db.docDao().getAllDocsOnce()
         val skills = db.skillDao().getSkillsOnce()
         val detectedFace = helper.detectUserExpression(input)
         eventBus.setPetFace(detectedFace)
 
-        val response = aiOrchestrator.interpretNaturalCommand(input, docs, skills)
+        val response = aiOrchestrator.interpretNaturalCommand(input, docs, skills, persona)
         eventBus.emit(
-            topic = "petrock.nl",
-            sourceNode = "pet-rock-2027",
+            topic = "meboard.${persona.name.lowercase()}",
+            sourceNode = "${persona.displayName.lowercase()}-switchboard",
             summary = response.headline,
             severity = EventSeverity.INFO,
             moodHint = PetRockMood.THINKING,
@@ -705,10 +820,34 @@ class DynaRepository(
     private fun writeMirrorToDisk(docs: List<DocEntity>) {
         docs.forEach { doc ->
             runCatching {
-                File(diskMirrorDir, doc.docName).writeText(doc.content, Charsets.UTF_8)
+                val safeName = doc.docName.trimStart('/').replace("/", "_")
+                File(diskMirrorDir, safeName).writeText(doc.content, Charsets.UTF_8)
             }
         }
     }
+
+    private fun buildCanonicalRcloneRemotes(): List<RcloneRemoteEntity> = listOf(
+        RcloneRemoteEntity("local-whr", "local", diskMirrorDir.absolutePath, "sync", 0, "DISK_MIRROR_VERIFIED"),
+        RcloneRemoteEntity("gdrive-vault", "drive", "gdrive:/", "bisync", 0, "OAUTH_READY"),
+        RcloneRemoteEntity("box-vault", "box", "box:/", "sync", 0, "NEEDS_REMOTE_PATH"),
+        RcloneRemoteEntity("mega-vault", "mega", "mega:/", "copy", 0, "NEEDS_REMOTE_PATH"),
+        RcloneRemoteEntity("archive-wayback", "archive.org", "ia:/", "copy", 0, "WEB_API_READY"),
+        RcloneRemoteEntity("telegram-drop", "telegram", "tg:/", "copy", 0, "NEEDS_REMOTE_PATH"),
+        RcloneRemoteEntity("onedrive-vault", "onedrive", "onedrive:/", "bisync", 0, "NEEDS_REMOTE_PATH"),
+        RcloneRemoteEntity("dropbox-vault", "dropbox", "dropbox:/", "bisync", 0, "NEEDS_REMOTE_PATH"),
+        RcloneRemoteEntity("s3-vault", "s3", "s3:/", "copy", 0, "NEEDS_REMOTE_PATH"),
+        RcloneRemoteEntity("ssh-sftp", "sftp", "sftp:/", "bisync", 0, "NEEDS_REMOTE_PATH")
+    )
+
+    private fun buildHidefilesSeedDoc(): String = """
+        |# /.hidefiles — Case-Sensitive Visibility, Privilege & Wormhole Rules
+        |# Exact character casing matters: `crypt` != `Crypt`, `/.hidefiles` != `/.Hidefiles`.
+        |hide: .vault_stego
+        |privilege: MRD.txt -> READ_ONLY
+        |privilege: /.hidefiles -> OPERATOR
+        |wormhole: Crypt -> mega:MEBOARD_Crypt
+        |wormhole: Archive -> ia:meboard-public-archive
+    """.trimMargin()
 
     private fun buildDynamicQrd(
         docCount: Int,
@@ -718,19 +857,15 @@ class DynaRepository(
         timestamp: String,
         recentRumors: List<String>
     ): String = """
-        |# QRD.md — Quick Rundown & Model Handoff ($timestamp)
+        |# QRD.md — Quick Rundown & Live Device Snapshot ($timestamp)
         |
-        |## Architecture Snapshot
-        |- **Runtime**: `.whr` event-driven Android shell (`SystemEventBus` + Room SQLite offline cache)
-        |- **Frontend**: Pet Rock 2027 tactile switchboard (Sherpa / Angry Reviewer / Doctor / Onboard)
+        |## Live Runtime Snapshot
+        |- **Host Device**: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})
+        |- **Runtime**: `.whr` event-driven shell (`SystemEventBus` + Room SQLite offline cache)
         |- **Vector DB**: Persistent 512B BLOB `VectorChunkEntity` + `TinyVectorIndex` (<1ms retrieval)
         |- **Validation**: Pre-sync & Post-sync SHA-256 double-check parity (`DynaHelperAgent`)
         |- **Tracked Docs**: $docCount | **Modular Skills**: $skillCount | **CI Stages**: ${pipelines.count { it.status == "PASS" }}/${pipelines.size} PASS
-        |
-        |## Mikey Dependencies & Hardware Constraints
-        |- Primary Operator: Michael Talbert (Moto / Termux / Crostini 3-device swarm)
-        |- Constraint Multiplier: Zero heavy ML runtimes; runs smoothly on constrained devices
-        |- Storage Sync: rclone remotes configured (${remotes.joinToString { it.remoteName }})
+        |- **Configured Remotes**: ${remotes.joinToString { it.remoteName }}
         |
         |## Latest Rumors / Field Signal
         |${if (recentRumors.isEmpty()) "- All channels nominal." else recentRumors.joinToString("\n")}
@@ -741,40 +876,31 @@ class DynaRepository(
         skills: List<SkillEntity>,
         timestamp: String
     ): String = """
-        |# ROADMAP.md — Dyna & ShipWrekD OS Convergence ($timestamp)
+        |# ROADMAP.md — Dynamic Console & Sync State ($timestamp)
         |
-        |## Phase 1: Tactile Low-Resource Core (Active)
-        |- [x] Event-driven `SystemEventBus` with bounded ring buffer
+        |## Active On-Device Capabilities
+        |- [x] Event-driven `SystemEventBus` + dynamic sensor-reactive backsplash
         |- [x] Persistent SQLite Vector DB (`VectorChunkEntity`) + `TinyVectorIndex`
         |- [x] Pre-sync & Post-sync double-check SHA-256 validation (`DynaHelperAgent`)
-        |- [x] Pet Rock 2027 faces, poke-to-cycle modes & Digital Whoopie Cushion easter egg
+        |- [x] Zero-permission SAF folder scout + Photo Picker custom backsplash
+        |- [x] Custom Modular Skills (${skills.count { it.enabled }} enabled) & ${pipelines.size} local CI gates
         |
-        |## Phase 2: OS Surface & Cartographer Mesh (Active)
-        |- [x] Zero-permission SAF Sherpa folder scout + real disk/SAF mirror sync
-        |- [x] Quick Settings Tile (`DynaTileService`) + Home Widget (`PetRockWidgetProvider`)
-        |- [x] Custom Modular Skills (${skills.count { it.enabled }} enabled)
-        |
-        |## Phase 3: External Daemons, Swarm Mesh & Predictive Sims (Next / Roadmap)
-        |- [ ] External Host: Moto Termux `rclone bisync` live daemon (`termux-moto`)
-        |- [ ] External Host: Crostini Linux Cartographer & Syntax Scout daemon (`crostini-workbench`)
-        |- [ ] Automated CI/CD cloud runner triggers (${pipelines.size} local gates + YAML manifest ready)
-        |- [ ] Mikey Dependency: Sync Termux `~/.gemini` skill packs over external SSH/SFTP host
+        |## Dynamic Operator Extensions
+        |- [ ] Authorize Google Drive OAuth or configure custom Rclone remote targets
+        |- [ ] Register active peer nodes dynamically under Swarm Hive Mind
+        |- [ ] Connect self-hosted STT / TTS / S2S speech endpoints in Options
     """.trimMargin()
 
     private fun buildSeedDocs(): List<DocEntity> {
         val rawDocs = listOf(
             Triple("ROADMAP.md", "CORE", """
-                |# ROADMAP.md — Dyna & Pet Rock 2027
+                |# ROADMAP.md — MEBOARD Aether / Dyna
                 |
                 |## Active Milestones
                 |- [x] Lightweight `.whr` runtime & `SystemEventBus`
                 |- [x] Persistent SQLite Vector DB (512B BLOB chunks) + disk mirror sync
                 |- [x] Pre-sync & Post-sync double-check validation (`DynaHelperAgent`)
-                |- [x] Pet Rock 2027 minimal touch switchboard, Sherpa scout & Whoopie Cushion
-                |
-                |## Mikey Dependencies
-                |- Termux `rclone` daemon on Moto device (`termux-moto` remote)
-                |- Keep APK footprint tiny so legacy phones run effortlessly
+                |- [x] Dynamic backsplash, Sherpa SAF scout & custom Rclone / OAuth bridges
             """.trimMargin()),
             Triple("README.md", "CORE", """
                 |# Dyna — Dynamic Docs & Pet Rock 2027 Switchboard
@@ -876,7 +1002,7 @@ class DynaRepository(
         CiPipelineEntity("01-helper-lint", "Helper Pre/Post Double-Check", "dyna helper --pre-and-post-verify", "READY", "Awaiting run"),
         CiPipelineEntity("02-vector-index", "SQLite Vector DB Integrity", "gradle :app:testDebugUnitTest --tests *DynaCoreEnginesTest", "READY", "Awaiting run"),
         CiPipelineEntity("03-nat-chain", "NAT Snapshot Rollback Verification", "dyna nat verify --chain-depth 1", "READY", "Awaiting run"),
-        CiPipelineEntity("04-rclone-dryrun", "Rclone Multi-Remote Dry-Run", "rclone bisync ./docs gdrive:ModMind/DynaDocs --dry-run", "READY", "Awaiting run"),
+        CiPipelineEntity("04-rclone-dryrun", "Rclone Multi-Remote Dry-Run", "rclone bisync ./dyna_sync gdrive:/ --dry-run", "READY", "Awaiting run"),
         CiPipelineEntity("05-cloud-deploy", "Cloud Deployment & APK Release Gate", "gradle :app:bundleRelease && gh workflow run dyna-deploy.yml", "READY", "Awaiting run")
     )
 }

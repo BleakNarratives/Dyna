@@ -260,4 +260,149 @@ class DynaCoreEnginesTest {
         assertEquals("Copied payload line", read.text)
         assertFalse(read.isEmpty)
     }
+
+    @Test
+    fun `preferences store defaults to MEBOARD Tan and persists Aether and Aethra personas`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val freshPrefs = ctx.getSharedPreferences("dyna_visual_prefs", Context.MODE_PRIVATE)
+        freshPrefs.edit().clear().commit()
+
+        val store = DynaPreferencesStore(ctx)
+        assertEquals(DynaPalettePreset.MEBOARD_TAN, store.settings.value.palettePreset)
+        assertEquals(com.example.core.settings.VoicePersona.AETHER, store.settings.value.voicePersona)
+
+        store.setVoicePersona(com.example.core.settings.VoicePersona.AETHRA)
+        assertEquals(com.example.core.settings.VoicePersona.AETHRA, DynaPreferencesStore(ctx).settings.value.voicePersona)
+    }
+
+    @Test
+    fun `hidefiles policy strictly respects character casing and non-destructive overwrite check`() {
+        val samplePolicyText = """
+            |# /.hidefiles policy
+            |hide: crypt
+            |privilege: crypt -> SEALED
+            |privilege: MRD.txt -> READ_ONLY
+            |wormhole: Crypt -> mega:MEBOARD_Crypt
+        """.trimMargin()
+
+        val policy = com.example.core.helper.HidefilesPolicyEngine.parse(samplePolicyText)
+        assertTrue(policy.isHidden("crypt"))
+        assertFalse(policy.isHidden("Crypt"))
+        assertFalse(policy.isHidden("CRYPT"))
+
+        assertEquals(com.example.core.helper.HidePrivilege.SEALED, policy.privilegeFor("crypt"))
+        assertEquals(com.example.core.helper.HidePrivilege.OPERATOR, policy.privilegeFor("Crypt"))
+        assertEquals(com.example.core.helper.HidePrivilege.READ_ONLY, policy.privilegeFor("MRD.txt"))
+        assertEquals("mega:MEBOARD_Crypt", policy.wormholes["Crypt"])
+
+        // Non-destructive overwrite confirmation gate
+        assertTrue(
+            com.example.core.helper.HidefilesPolicyEngine.requiresOverwriteConfirmation(
+                existingContent = "Existing local text",
+                incomingContent = "New incoming text from remote",
+                explicitPermissionGranted = false
+            )
+        )
+        assertFalse(
+            com.example.core.helper.HidefilesPolicyEngine.requiresOverwriteConfirmation(
+                existingContent = "Identical text",
+                incomingContent = "Identical text",
+                explicitPermissionGranted = false
+            )
+        )
+        assertFalse(
+            com.example.core.helper.HidefilesPolicyEngine.requiresOverwriteConfirmation(
+                existingContent = "Existing text",
+                incomingContent = "New incoming text",
+                explicitPermissionGranted = true
+            )
+        )
+    }
+
+    @Test
+    fun `stegocodec encodes decodes and strips benign unicode watermarks`() {
+        val visibleMarkdown = "# Mission Log\nEverything is operational."
+        val secretTag = "AR-ANCHOR:lat=37.422,lng=-122.084;auth=mikey"
+
+        val stamped = com.example.core.helper.StegoCodec.encodeWatermark(visibleMarkdown, secretTag)
+        assertTrue(stamped.startsWith(visibleMarkdown))
+        assertTrue(stamped.length > visibleMarkdown.length)
+
+        val extracted = com.example.core.helper.StegoCodec.decodeWatermark(stamped)
+        assertEquals(secretTag, extracted)
+
+        val stripped = com.example.core.helper.StegoCodec.stripWatermark(stamped)
+        assertEquals(visibleMarkdown, stripped)
+        assertFalse(com.example.core.helper.StegoCodec.hasWatermark(stripped))
+    }
+
+    @Test
+    fun `safety pin evaluation detects normal match and reversed duress with palindrome guard`() {
+        val config = com.example.core.settings.DuressPinConfig(
+            enabled = true,
+            pin = "4826",
+            recipient = "ops@example.com",
+            alertMessage = "URGENT TEST"
+        )
+        assertEquals(com.example.core.settings.PinMatchResult.NORMAL_MATCH, DynaPreferencesStore.evaluatePinEntry(config, "4826"))
+        assertEquals(com.example.core.settings.PinMatchResult.REVERSED_DURESS, DynaPreferencesStore.evaluatePinEntry(config, "6284"))
+        assertEquals(com.example.core.settings.PinMatchResult.MISMATCH, DynaPreferencesStore.evaluatePinEntry(config, "1234"))
+
+        // Palindrome guard: "1221" reversed is "1221" -> must return NORMAL_MATCH, not REVERSED_DURESS
+        val palindromeConfig = config.copy(pin = "1221")
+        assertEquals(com.example.core.settings.PinMatchResult.NORMAL_MATCH, DynaPreferencesStore.evaluatePinEntry(palindromeConfig, "1221"))
+
+        // Disarmed guard
+        val disarmed = config.copy(enabled = false)
+        assertEquals(com.example.core.settings.PinMatchResult.NOT_ARMED, DynaPreferencesStore.evaluatePinEntry(disarmed, "6284"))
+    }
+
+    @Test
+    fun `drive bridge parses rest json and wayback bridge parses snapshot availability`() {
+        val driveJson = """
+            {
+              "files": [
+                {
+                  "id": "file-123",
+                  "name": "MRD.txt",
+                  "mimeType": "text/plain",
+                  "modifiedTime": "2026-11-28T12:00:00Z",
+                  "size": "4096"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedFiles = com.example.system.DriveBridge.parseFilesJson(driveJson)
+        assertEquals(1, parsedFiles.size)
+        assertEquals("MRD.txt", parsedFiles[0].name)
+        assertEquals(4096L, parsedFiles[0].sizeBytes)
+
+        val waybackJson = """
+            {
+              "archived_snapshots": {
+                "closest": {
+                  "available": true,
+                  "url": "https://web.archive.org/web/20261128/https://example.com",
+                  "timestamp": "20261128120000"
+                }
+              }
+            }
+        """.trimIndent()
+        val waybackRes = com.example.system.WaybackBridge.parseAvailabilityJson("https://example.com", waybackJson)
+        assertTrue(waybackRes.ok)
+        assertEquals("20261128120000", waybackRes.timestamp)
+    }
+
+    @Test
+    fun `whorl engine compiles polyglot snippets and evaluates seven thinking hats`() {
+        val whorl = com.example.core.whorl.WhorlEngine()
+        val res = whorl.compileAndTranslate("sync swarm nodes", "python")
+        assertEquals("python", res.targetLang)
+        assertTrue(res.compiledSnippet.contains("Python", ignoreCase = true))
+
+        val hats = whorl.evaluateSevenThinkingHats("test context")
+        assertEquals(7, hats.size)
+        assertTrue(hats.any { it.hatColor == "White" })
+        assertTrue(hats.any { it.hatColor == "Black" })
+    }
 }

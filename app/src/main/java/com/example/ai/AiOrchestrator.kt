@@ -1,6 +1,7 @@
 package com.example.ai
 
 import com.example.core.helper.DynaHelperAgent
+import com.example.core.settings.VoicePersona
 import com.example.core.vector.TinyVectorIndex
 import com.example.core.vector.VectorSearchHit
 import com.example.data.local.DocEntity
@@ -34,33 +35,28 @@ sealed class AiActionIntent {
 }
 
 /**
- * Single interface through which all Dyna & Pet Rock 2027 AI calls are routed.
- *
- * Architecture Note:
- * - Because Firebase setup was declined in this session, [LocalPlaceholderAiOrchestrator]
- *   implements this contract using deterministic local vector search + Helper verification
- *   and clearly labels every generative output as an offline sample response.
- * - Enabling Firebase AI Logic later requires swapping in a `FirebaseAiOrchestrator`
- *   implementation of this single interface with zero UI refactoring.
+ * Single interface through which all MEBOARD Aether / Aethra AI calls are routed.
  */
 interface AiOrchestrator {
     suspend fun interpretNaturalCommand(
         input: String,
         docs: List<DocEntity>,
-        skills: List<SkillEntity>
+        skills: List<SkillEntity>,
+        persona: VoicePersona = VoicePersona.AETHER
     ): AiOrchestrationResponse
 
     suspend fun synthesizeDocRefresh(
         docName: String,
         currentDocs: List<DocEntity>,
-        recentRumors: List<String>
+        recentRumors: List<String>,
+        persona: VoicePersona = VoicePersona.AETHER
     ): AiOrchestrationResponse
 }
 
 /**
  * Lightweight, zero-network offline sample implementation of [AiOrchestrator].
- * Uses real local [TinyVectorIndex] retrieval and [DynaHelperAgent] checks to ground
- * responses in actual Room data while clearly flagging sample/placeholder AI text.
+ * Uses real local [TinyVectorIndex] retrieval and [DynaHelperAgent] checks while
+ * clearly flagging sample/placeholder AI text.
  */
 class LocalPlaceholderAiOrchestrator(
     private val vectorIndex: TinyVectorIndex,
@@ -70,7 +66,8 @@ class LocalPlaceholderAiOrchestrator(
     override suspend fun interpretNaturalCommand(
         input: String,
         docs: List<DocEntity>,
-        skills: List<SkillEntity>
+        skills: List<SkillEntity>,
+        persona: VoicePersona
     ): AiOrchestrationResponse {
         val clean = input.trim()
         val lower = clean.lowercase()
@@ -110,17 +107,23 @@ class LocalPlaceholderAiOrchestrator(
             }
         }
 
+        val voiceToneLead = if (persona == VoicePersona.AETHER) {
+            "[Aether • Male] Locked in, Mikey."
+        } else {
+            "[Aethra • Female] On it right now."
+        }
+
         val auditSummary = helper.runHousekeepingAudit(docs).summary
         val bodyText = if (action is AiActionIntent.DraftMessage) {
             """
-                |[Offline Sample Draft — Long-press this card to Copy or Share to Contacts/SMS]:
-                |Hey — saw your message ("${clean.take(120)}"). Locking this in now and will follow up cleanly once synced.
+                |[Offline Sample Draft — ${persona.displayName} — Hold card to Copy or Share]:
+                |Hey — saw your note ("${clean.take(120)}"). Locking this in now and following up cleanly once synced.
                 |
                 |• Context hits: ${vectorHits.size} | Helper: $auditSummary
             """.trimMargin()
         } else {
             buildString {
-                appendLine("Local Vector & Helper Router (Firebase AI disabled — wire Firebase AI Logic for cloud synthesis):")
+                appendLine("$voiceToneLead Local Vector & Helper Router (Firebase AI disabled — wire custom endpoints or Firebase AI Logic for cloud synthesis):")
                 appendLine("• Input: \"$clean\"")
                 appendLine("• Helper Check: $auditSummary")
                 appendLine("• Top Vector Context (${vectorHits.size}):")
@@ -129,7 +132,7 @@ class LocalPlaceholderAiOrchestrator(
         }
 
         return AiOrchestrationResponse(
-            headline = "[Offline Sample Mode] Routed -> ${action::class.simpleName}$skillTag",
+            headline = "[Offline Sample Mode • ${persona.displayName}] -> ${action::class.simpleName}$skillTag",
             body = bodyText,
             recommendedAction = action,
             vectorContext = vectorHits,
@@ -140,7 +143,8 @@ class LocalPlaceholderAiOrchestrator(
     override suspend fun synthesizeDocRefresh(
         docName: String,
         currentDocs: List<DocEntity>,
-        recentRumors: List<String>
+        recentRumors: List<String>,
+        persona: VoicePersona
     ): AiOrchestrationResponse {
         val rumorsBlock = if (recentRumors.isEmpty()) {
             "- No unlogged field rumors."
@@ -149,8 +153,8 @@ class LocalPlaceholderAiOrchestrator(
         }
 
         val sampleContent = """
-            |# $docName — Dyna Sample Refresh
-            |> [Offline Sample Mode]: Generated deterministically on-device. Enable Firebase AI Logic for live Gemini doc synthesis.
+            |# $docName — MEBOARD ${persona.displayName} Sample Refresh
+            |> [Offline Sample Mode]: Generated deterministically on-device (${persona.displayName} / ${persona.roleTag}).
             |
             |## Active Runtime Context (.whr)
             |- Tracked Documents: ${currentDocs.size}
@@ -162,11 +166,11 @@ class LocalPlaceholderAiOrchestrator(
             |
             |## Model Handoff & Mikey Dependencies
             |- Operator: Michael Talbert (Mikey) — Termux / Moto / Multi-Device Swarm
-            |- Guardrail: Dyna Helper pre-flight check active prior to rclone bisync
+            |- Guardrail: Helper pre-flight + non-overwrite check active prior to rclone bisync
         """.trimMargin()
 
         return AiOrchestrationResponse(
-            headline = "[Offline Sample Mode] Drafted refresh for $docName",
+            headline = "[Offline Sample Mode • ${persona.displayName}] Drafted refresh for $docName",
             body = sampleContent,
             recommendedAction = AiActionIntent.SyncAllDocs,
             vectorContext = vectorIndex.search(docName, kindFilter = "DOC", limit = 3),

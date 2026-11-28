@@ -36,6 +36,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.settings.VoicePersona
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -122,13 +123,44 @@ object ShareSheetBridge {
                 putExtra(Intent.EXTRA_SUBJECT, title)
                 putExtra(Intent.EXTRA_TEXT, body)
             }
-            val chooser = Intent.createChooser(intent, "Share via Pet Rock 2027").apply {
+            val chooser = Intent.createChooser(intent, "Share via MEBOARD").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)
             true
         } catch (e: Exception) {
             Log.w("ShareSheetBridge", "Share chooser failed: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * Dispatches a compliant OS alert draft (`mailto:` when recipient is an email address,
+     * otherwise `ACTION_SEND` chooser). Never invokes `CALL_PHONE` or `SEND_SMS`.
+     */
+    fun dispatchDuressDraft(context: Context, recipient: String, message: String): Boolean {
+        return try {
+            val cleanRecipient = recipient.trim()
+            val intent = if (cleanRecipient.contains("@")) {
+                Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(cleanRecipient)}")).apply {
+                    putExtra(Intent.EXTRA_SUBJECT, "Urgent Check-In")
+                    putExtra(Intent.EXTRA_TEXT, message)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Urgent Check-In")
+                    putExtra(Intent.EXTRA_TEXT, if (cleanRecipient.isNotBlank()) "To $cleanRecipient: $message" else message)
+                }
+            }
+            val chooser = Intent.createChooser(intent, "Send Urgent Check-In").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        } catch (e: Exception) {
+            Log.w("ShareSheetBridge", "Duress draft dispatch failed: ${e.message}")
             false
         }
     }
@@ -563,11 +595,33 @@ class VoiceWalkieController(private val context: Context) {
         }
     }
 
-    fun speakIfAllowed(text: String, ttsEnabled: Boolean) {
+    fun speakIfAllowed(
+        text: String,
+        ttsEnabled: Boolean,
+        persona: VoicePersona = VoicePersona.AETHER
+    ) {
         if (!ttsEnabled || !ttsReady) return
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         if (am?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
-        tts?.speak(text.take(240), TextToSpeech.QUEUE_FLUSH, null, "dyna_squawk")
+        val engine = tts ?: return
+        runCatching {
+            engine.setPitch(persona.pitch)
+            engine.setSpeechRate(persona.rate)
+            val available = engine.voices?.filter { it.locale.language == Locale.US.language }.orEmpty()
+            val targetHint = if (persona == VoicePersona.AETHER) {
+                listOf("male", "en-us-x-iol", "en-us-x-iom", "en-us-x-tpd", "man")
+            } else {
+                listOf("female", "en-us-x-iob", "en-us-x-sfg", "en-us-x-tpc", "woman")
+            }
+            val matchedVoice = available.firstOrNull { v ->
+                val lower = v.name.lowercase(Locale.US)
+                targetHint.any { hint -> lower.contains(hint) }
+            }
+            if (matchedVoice != null) {
+                engine.voice = matchedVoice
+            }
+        }
+        engine.speak(text.take(240), TextToSpeech.QUEUE_FLUSH, null, "meboard_${persona.name}")
     }
 
     fun startListening(onTranscript: (String) -> Unit) {

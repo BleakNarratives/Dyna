@@ -191,7 +191,8 @@ class DynaHelperAgent(
         var verifiedCount = 0
 
         for (doc in expectedDocs) {
-            val file = File(diskMirrorDir, doc.docName)
+            val safeName = doc.docName.trimStart('/').replace("/", "_")
+            val file = File(diskMirrorDir, safeName)
             if (!file.exists()) {
                 findings += HelperFinding(
                     code = "POST_SYNC_MISSING_FILE",

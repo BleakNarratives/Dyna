@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "DynaPetRock"
+rootProject.name = "MeboardAether"
 
 include(":app")

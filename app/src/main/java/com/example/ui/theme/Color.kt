@@ -2,7 +2,29 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// 1. Tactile Obsidian & Phosphor Slate ("Pet Rock 2027" Default)
+// 0. MEBOARD Flagship ("Brown · Tan · Black · Gray · Signal Red · Tactical Lime")
+val MeboardObsidianBlack = Color(0xFF12100E)
+val MeboardEspressoBrown = Color(0xFF1B1714)
+val MeboardWalnutSurface = Color(0xFF28221D)
+val MeboardGrayBrownBorder = Color(0xFF4C453E)
+
+val MeboardDesertTan = Color(0xFFF2E7D8)
+val MeboardKhakiTan = Color(0xFFD8C3A5)
+val MeboardMutedTan = Color(0xFFB5A492)
+val MeboardSteelGray = Color(0xFF9EA3AA)
+val MeboardSteelGrayDeep = Color(0xFF2F3236)
+
+// Signal Red = loaded clickable action / hyperlink
+val MeboardSignalRed = Color(0xFFE5483B)
+val MeboardSignalRedDeep = Color(0xFF5A1914)
+val MeboardSignalRedSoft = Color(0xFFFFB4AD)
+
+// Tactical Lime = "look out" caution / sentinel highlight
+val MeboardTacticalLime = Color(0xFFA4E635)
+val MeboardTacticalLimeDeep = Color(0xFF293B0B)
+val MeboardTacticalLimeSoft = Color(0xFFD6F88D)
+
+// 1. Tactile Obsidian & Phosphor Slate ("Pet Rock 2027" Secondary)
 val ObsidianVoid = Color(0xFF0D1014)
 val SlateBasalt = Color(0xFF141920)
 val SlateMonolith = Color(0xFF1C232D)

@@ -103,6 +103,9 @@ interface RcloneDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(remotes: List<RcloneRemoteEntity>)
+
+    @Query("DELETE FROM rclone_remotes WHERE remoteName = :remoteName")
+    suspend fun deleteRemote(remoteName: String)
 }
 
 @Dao
@@ -144,5 +147,11 @@ interface SwarmNodeDao {
     fun observeNodes(): Flow<List<SwarmNodeEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNode(node: SwarmNodeEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(nodes: List<SwarmNodeEntity>)
+
+    @Query("DELETE FROM swarm_nodes WHERE nodeId = :nodeId")
+    suspend fun deleteNode(nodeId: String)
 }

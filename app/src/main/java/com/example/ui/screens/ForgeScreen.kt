@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.settings.AnimationTier
+import com.example.core.settings.BacksplashMode
 import com.example.core.settings.DynaPalettePreset
 import com.example.data.local.SkillEntity
 import com.example.ui.PetRockUiState
@@ -80,6 +81,9 @@ fun ForgeScreen(
     onRefreshOsTelemetry: () -> Unit,
     onIngestClipboard: () -> Unit,
     onSelectPalette: (DynaPalettePreset) -> Unit,
+    onSelectBacksplashMode: (BacksplashMode) -> Unit,
+    onPickCustomBacksplash: () -> Unit,
+    onOpenOptions: () -> Unit,
     onSelectAnimationTier: (AnimationTier) -> Unit,
     onChangePoofSpeed: (Float) -> Unit,
     onToggleAutoCalmOnFrustration: (Boolean) -> Unit,
@@ -377,6 +381,34 @@ fun ForgeScreen(
                                     label = { Text("${preset.label} (${preset.tag})") },
                                     modifier = Modifier.testTag("forge_palette_${preset.name}")
                                 )
+                            }
+                        }
+
+                        Text("Dynamic Hero Backsplash", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BacksplashMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = state.visualSettings.backsplashMode == mode,
+                                    onClick = { onSelectBacksplashMode(mode) },
+                                    label = { Text(mode.label) },
+                                    modifier = Modifier.testTag("forge_backsplash_${mode.name}")
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onPickCustomBacksplash,
+                                modifier = Modifier.testTag("forge_pick_backsplash_button")
+                            ) {
+                                Text("Pick Desktop Photo")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenOptions,
+                                modifier = Modifier.testTag("forge_open_options_button")
+                            ) {
+                                Text("Options & Speech Endpoints")
                             }
                         }
 

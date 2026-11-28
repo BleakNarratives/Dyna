@@ -22,11 +22,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -52,6 +55,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.helper.HidePrivilege
+import com.example.core.helper.StegoCodec
 import com.example.data.local.DocEntity
 import com.example.data.local.NatSnapshotEntity
 import com.example.ui.PetRockUiState
@@ -65,8 +70,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Dynamic Docs, Persistent SQLite Vector Search, Pre+Post Double-Check Sync Ledger,
- * and NAT Intent Version Control Screen.
+ * Dynamic Docs, Persistent SQLite Vector Search, Case-Sensitive `/.hidefiles` Vault Policy,
+ * Steganography Provenance Codec, Pre+Post Double-Check Sync Ledger, and NAT Intent Version Control.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -74,9 +79,13 @@ fun DocsNatScreen(
     state: PetRockUiState,
     onVectorQueryChange: (String) -> Unit,
     onSelectDoc: (String) -> Unit,
-    onSaveDoc: (String, String, Boolean) -> Unit,
+    onSaveDoc: (String, String, Boolean, Boolean) -> Unit,
     onCopyDoc: (DocEntity) -> Unit,
     onSyncAllDocs: () -> Unit,
+    onToggleRevealHiddenFiles: () -> Unit,
+    onApplyStego: (String) -> Unit,
+    onInspectStego: () -> Unit,
+    onStripStego: () -> Unit,
     onCreateSnapshot: (String) -> Unit,
     onInspectDiff: (NatSnapshotEntity) -> Unit,
     onRollbackSnapshot: (NatSnapshotEntity) -> Unit,
@@ -86,12 +95,13 @@ fun DocsNatScreen(
     onDeleteDoc: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeDoc = state.docs.firstOrNull { it.docName == state.selectedDocName }
-        ?: state.docs.firstOrNull()
+    val activeDoc = state.visibleDocs.firstOrNull { it.docName == state.selectedDocName }
+        ?: state.visibleDocs.firstOrNull()
 
     var editorText by remember(activeDoc?.docName, activeDoc?.contentHash) {
         mutableStateOf(activeDoc?.content.orEmpty())
     }
+    var stegoPayload by remember { mutableStateOf("") }
     var newSnapshotIntent by remember { mutableStateOf("") }
     var activeBlockMenu by remember { mutableStateOf<BlockActionTarget?>(null) }
     val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
@@ -219,18 +229,40 @@ fun DocsNatScreen(
                 }
             }
 
-            // 2. Tracked Doc Selector Chips
+            // 2. Tracked Doc Selector Chips + /.hidefiles Lock Toggle
             item {
+                val hiddenCount = (state.docs.size - state.visibleDocs.size).coerceAtLeast(0)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    state.docs.forEach { doc ->
+                    FilterChip(
+                        selected = state.revealHiddenFiles,
+                        onClick = onToggleRevealHiddenFiles,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (state.revealHiddenFiles) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                contentDescription = null
+                            )
+                        },
+                        label = {
+                            Text(
+                                if (state.revealHiddenFiles) "/.hidefiles: OPEN"
+                                else "/.hidefiles ($hiddenCount hidden)"
+                            )
+                        },
+                        modifier = Modifier.testTag("toggle_hidefiles_chip")
+                    )
+                    state.visibleDocs.forEach { doc ->
+                        val isHiddenRule = state.hidefilesPolicy.isHidden(doc.docName)
                         FilterChip(
                             selected = doc.docName == activeDoc?.docName,
                             onClick = { onSelectDoc(doc.docName) },
+                            leadingIcon = if (isHiddenRule) {
+                                { Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hidden by /.hidefiles") }
+                            } else null,
                             label = {
                                 val dirtyDot = if (doc.isDirty) " •" else ""
                                 Text("${doc.docName}$dirtyDot")
@@ -241,8 +273,10 @@ fun DocsNatScreen(
                 }
             }
 
-            // 3. Active Doc Editor + Helper Gate
+            // 3. Active Doc Editor + Helper Gate + /.hidefiles Privilege & Steganography
             if (activeDoc != null) {
+                val activePrivilege = state.hidefilesPolicy.privilegeFor(activeDoc.docName)
+                val hasStego = StegoCodec.hasWatermark(activeDoc.content)
                 item {
                     Card(
                         modifier = Modifier
@@ -279,9 +313,13 @@ fun DocsNatScreen(
                                         triggerKey = activeDoc.docName
                                     )
                                     Text(
-                                        text = "Hash ${activeDoc.contentHash} • ${activeDoc.lastSyncedProvider}",
+                                        text = "Hash ${activeDoc.contentHash} • ${activePrivilege.name} • Stego: ${if (hasStego) "PRESENT" else "NONE"}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (activePrivilege != HidePrivilege.OPERATOR) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
                                 Row {
@@ -324,7 +362,7 @@ fun DocsNatScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
-                                    onClick = { onSaveDoc(activeDoc.docName, editorText, true) },
+                                    onClick = { onSaveDoc(activeDoc.docName, editorText, true, false) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("save_doc_with_snapshot_button")
@@ -333,10 +371,47 @@ fun DocsNatScreen(
                                     Text(" Snapshot + Save", modifier = Modifier.padding(start = 6.dp))
                                 }
                                 OutlinedButton(
-                                    onClick = { onSaveDoc(activeDoc.docName, editorText, false) },
+                                    onClick = { onSaveDoc(activeDoc.docName, editorText, false, false) },
                                     modifier = Modifier.testTag("save_doc_button")
                                 ) {
                                     Text("Save")
+                                }
+                            }
+
+                            // Steganography Zero-Width Tagging Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = stegoPayload,
+                                    onValueChange = { stegoPayload = it },
+                                    placeholder = { Text("Stego watermark tag...") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("stego_payload_input")
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        onApplyStego(stegoPayload)
+                                        stegoPayload = ""
+                                    },
+                                    modifier = Modifier.testTag("stego_stamp_button")
+                                ) {
+                                    Text("Stamp")
+                                }
+                                OutlinedButton(
+                                    onClick = onInspectStego,
+                                    modifier = Modifier.testTag("stego_inspect_button")
+                                ) {
+                                    Text("Inspect")
+                                }
+                                if (hasStego) {
+                                    OutlinedButton(onClick = onStripStego) {
+                                        Text("Strip")
+                                    }
                                 }
                             }
                         }
@@ -455,6 +530,7 @@ fun DocsNatScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .testTag("snapshot_card_item")
                         .testTag("snapshot_card_${snap.id}")
                         .combinedClickable(
                             onClick = {},

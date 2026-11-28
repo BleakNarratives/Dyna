@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_pet_rock_icon"
+        android:drawable="@drawable/ic_meboard_icon"
         android:gravity="center" />
 </layer-list>
