@@ -1,0 +1,6 @@
+{
+  "name": "Dyna Pet Rock",
+  "description": "Lightweight agentic documentation orchestrator, Pet Rock 2027 switchboard, Cartographer squawk box, and multi-device swarm sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
